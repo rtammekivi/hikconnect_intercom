@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.1](https://github.com/rtammekivi/hikconnect_intercom/compare/v0.17.0...v0.17.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* keep last status through brief cloud hiccups instead of going unavailable ([#42](https://github.com/rtammekivi/hikconnect_intercom/issues/42)) ([e9670ee](https://github.com/rtammekivi/hikconnect_intercom/commit/e9670eea0789bf3ad408d17e395f8327ede96b59))
+
+
+### Performance Improvements
+
+* show the first camera frame in ~0.3s instead of ~2s ([#43](https://github.com/rtammekivi/hikconnect_intercom/issues/43)) ([1a187e4](https://github.com/rtammekivi/hikconnect_intercom/commit/1a187e4a9c1f740f347739516f59812bd2efbbe9))
+
 ## [0.17.0](https://github.com/rtammekivi/hikconnect_intercom/compare/v0.16.0...v0.17.0) (2027-01-01)
 
 
