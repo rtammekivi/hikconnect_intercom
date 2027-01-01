@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/rtammekivi/hikconnect_intercom/compare/v0.16.0...v0.17.0) (2027-01-01)
+
+
+### Features
+
+* fall back to the cloud relay when the LAN stream fails ([#45](https://github.com/rtammekivi/hikconnect_intercom/issues/45)) ([e220fb9](https://github.com/rtammekivi/hikconnect_intercom/commit/e220fb99adec4b3b1dfe114c2312cebfcfa61b65))
+
 ## [0.16.0](https://github.com/rtammekivi/hikconnect_intercom/compare/v0.15.0...v0.16.0) (2026-10-28)
 
 
