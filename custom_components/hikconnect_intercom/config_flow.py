@@ -27,10 +27,12 @@ from .const import (
     CONF_ACCOUNT,
     CONF_BASE_URL,
     CONF_CALL_POLL_INTERVAL,
+    CONF_CLOUD_RELAY,
     CONF_NATIVE_STREAM,
     CONF_PASSWORD,
     CONF_SERVER,
     DEFAULT_BASE_URL,
+    DEFAULT_CLOUD_RELAY,
     DOMAIN,
     MAX_CALL_POLL_INTERVAL,
     MIN_CALL_POLL_INTERVAL,
@@ -182,10 +184,12 @@ class HikConnectOptionsFlow(OptionsFlow):
                 data={
                     CONF_CALL_POLL_INTERVAL: int(user_input[CONF_CALL_POLL_INTERVAL]),
                     CONF_NATIVE_STREAM: user_input[CONF_NATIVE_STREAM],
+                    CONF_CLOUD_RELAY: user_input[CONF_CLOUD_RELAY],
                 }
             )
         current = self.config_entry.options.get(CONF_CALL_POLL_INTERVAL, CALL_POLL_INTERVAL)
         native = native_stream_mode(self.config_entry.options)
+        relay = self.config_entry.options.get(CONF_CLOUD_RELAY, DEFAULT_CLOUD_RELAY)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -206,6 +210,7 @@ class HikConnectOptionsFlow(OptionsFlow):
                             translation_key=CONF_NATIVE_STREAM,
                         )
                     ),
+                    vol.Required(CONF_CLOUD_RELAY, default=relay): bool,
                 }
             ),
         )

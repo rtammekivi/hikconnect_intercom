@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Hik-Connect Intercom",
-        "description": "Log in with your Hik-Connect account. Live video streams directly from the station over your LAN; device discovery and all controls (unlock, calls, volumes, etc.) go through the Hik-Connect cloud.",
+        "description": "Log in with your Hik-Connect account. Live video streams directly from the station over your LAN, or through the Hik-Connect cloud relay if that fails; device discovery and all controls (unlock, calls, volumes, etc.) go through the Hik-Connect cloud.",
         "data": {
           "account": "Account (email or username)",
           "password": "Password",
@@ -47,11 +47,13 @@
         "title": "Hik-Connect Intercom options",
         "data": {
           "call_poll_interval": "Call status poll interval",
-          "native_stream": "Live video stream"
+          "native_stream": "Live video stream",
+          "cloud_relay": "Use the cloud relay when the LAN stream fails"
         },
         "data_description": {
           "call_poll_interval": "Seconds between cloud call-status polls. Realtime push already reports rings immediately; a shorter interval only helps when push is unavailable, at the cost of more cloud requests.",
-          "native_stream": "Native streams pass the station's own video to Home Assistant (WebRTC/HLS, HomeKit Bridge with `video_codec: copy`) instead of transcoding to MJPEG: lower CPU use and faster start. Most browsers and HomeKit can't play H.265, so H.265 channels use MJPEG unless you include them."
+          "native_stream": "Native streams pass the station's own video to Home Assistant (WebRTC/HLS, HomeKit Bridge with `video_codec: copy`) instead of transcoding to MJPEG: lower CPU use and faster start. Most browsers and HomeKit can't play H.265, so H.265 channels use MJPEG unless you include them.",
+          "cloud_relay": "Streams video through the Hik-Connect servers, like the app does away from home, when the station can't be reached or refuses the stream on the LAN."
         }
       }
     }
