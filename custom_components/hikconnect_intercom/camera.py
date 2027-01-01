@@ -1,4 +1,4 @@
-"""Camera entities for Hik-Connect Intercom — native CPD7 LAN stream.
+"""Camera entities for Hik-Connect Intercom — CPD7 LAN stream, cloud relay fallback.
 
 One entity per real channel (door station).  The station only serves a couple of
 concurrent CPD7 streams, so each camera keeps **one** shared upstream connection
@@ -7,7 +7,7 @@ active, plus **one** shared ffmpeg encoder while a JPEG consumer is.  N browsers
 viewing the same camera therefore cost one station connection and one encoder,
 not N.
 
-Pipeline (all local, no cloud/phone/frida):
+Pipeline (local; ``VtmRelayClient`` replaces the first stage when the LAN fails):
   Cpd7LanClient (9010/9020, AES-128 control key from CAS, per-channel)
     -> HikStreamDecoder (nested RTP depacketization + optional AES -> H.264/H.265)
     -> shared ffmpeg (H.264/H.265 -> JPEG) -> newest frame -> browsers / snapshots.
@@ -32,6 +32,8 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    CONF_CLOUD_RELAY,
+    DEFAULT_CLOUD_RELAY,
     DOMAIN,
     MJPEG_FPS,
     MJPEG_HEIGHT,
@@ -44,6 +46,7 @@ from .hikconnect_api import HikCamera
 from .lib.hik_decoder import HikStreamDecoder
 from .lib.lan_client import ControlKeyError, Cpd7LanClient
 from .lib.mpegts import TsMuxer
+from .lib.vtm_client import VtmRelayClient
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +61,7 @@ _LINGER_SEC = 1.0             # return scarce slots before snapshot acquire time
 _FEED_QUEUE_MAX = 240         # bounded backlog into ffmpeg; drops whole GOPs
 _FIRST_FRAME_TIMEOUT = 12.0
 _FRAME_TIMEOUT = 10.0
+_LAN_RETRY_SEC = 300.0        # stay on the relay this long after a LAN failure
 _NATIVE_STREAMS = f"{DOMAIN}_native_streams"
 
 
@@ -75,11 +79,14 @@ async def async_setup_entry(
     if native and _NATIVE_STREAMS not in hass.data:
         hass.data[_NATIVE_STREAMS] = {}
         hass.http.register_view(_NativeStreamView(hass.data[_NATIVE_STREAMS]))
+    relay = entry.options.get(CONF_CLOUD_RELAY, DEFAULT_CLOUD_RELAY)
     sems: dict[str, asyncio.Semaphore] = {}
     entities = []
     for cam in data["cameras"]:
         sem = sems.setdefault(cam.serial, asyncio.Semaphore(_MAX_STREAMS_PER_DEVICE))
-        entities.append(HikLocalCamera(hass, client, cam, sem, quality, status, native))
+        entities.append(
+            HikLocalCamera(hass, client, cam, sem, quality, status, native, relay)
+        )
     async_add_entities(entities)
 
 
@@ -120,7 +127,7 @@ class _ChannelStream:
 
     def __init__(
         self, hass: HomeAssistant, client, cam: HikCamera, sem: asyncio.Semaphore,
-        quality: dict[str, str], qkey: str, status, on_codec=None,
+        quality: dict[str, str], qkey: str, status, on_codec=None, relay: bool = False,
     ) -> None:
         self._hass = hass
         self._on_codec = on_codec
@@ -132,7 +139,10 @@ class _ChannelStream:
         self._status = status
         self._ip: str | None = None
         self._key: str | None = None
-        self._lan: Cpd7LanClient | None = None
+        self._relay = relay
+        self._lan_retry_at = 0.0
+        self._lan_failed_ip: str | None = None
+        self._lan: Cpd7LanClient | VtmRelayClient | None = None
         self._pump: asyncio.Task | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._encoder: _Sink | None = None
@@ -264,7 +274,7 @@ class _ChannelStream:
             )
             return False
         try:
-            lan = await self._open_lan()
+            lan = await self._open_source()
         except BaseException:
             self._sem.release()
             raise
@@ -374,6 +384,58 @@ class _ChannelStream:
             self._ip = ip
         return ip
 
+    async def _start_client(self, client: Cpd7LanClient | VtmRelayClient) -> None:
+        start_job = self._hass.async_add_executor_job(client.start)
+        try:
+            await asyncio.shield(start_job)
+        except asyncio.CancelledError:
+            # The blocking socket job continues after cancellation;
+            # close its result when it finishes, rather than leaking it.
+            def close_cancelled(future: asyncio.Future) -> None:
+                with contextlib.suppress(Exception):
+                    future.result()
+                self._hass.async_add_executor_job(client.close)
+
+            start_job.add_done_callback(close_cancelled)
+            raise
+
+    async def _open_source(self) -> Cpd7LanClient | VtmRelayClient | None:
+        """Open the LAN stream, or the cloud relay if the LAN can't serve it."""
+        if not self._relay:
+            return await self._open_lan()
+        ip = self._current_ip()
+        if time.monotonic() >= self._lan_retry_at or ip != self._lan_failed_ip:
+            lan = await self._open_lan()
+            if lan is not None:
+                self._lan_retry_at = 0.0
+                return lan
+            self._lan_retry_at = time.monotonic() + _LAN_RETRY_SEC
+            self._lan_failed_ip = ip
+            _LOGGER.info(
+                "%s ch%d (%s): no LAN stream, using the cloud relay",
+                self._cam.serial, self._cam.channel, self._cam.name,
+            )
+        relay = await self._open_relay()
+        if relay is None:
+            self._lan_retry_at = 0.0
+        return relay
+
+    async def _open_relay(self) -> VtmRelayClient | None:
+        sub = self._quality.get(self._qkey, "MAIN").lower() == "sub"
+        try:
+            url = await self._hass.async_add_executor_job(
+                self._client.get_relay_url, self._cam.serial, self._cam.channel, sub
+            )
+            client = VtmRelayClient(url, self._cam.channel)
+            await self._start_client(client)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning(
+                "no cloud relay feed for %s ch%d (%s): %s",
+                self._cam.serial, self._cam.channel, self._cam.name, err,
+            )
+            return None
+        return client
+
     async def _open_lan(self) -> Cpd7LanClient | None:
         """Open a CPD7 stream, or None if the channel has no live feed.
 
@@ -398,21 +460,7 @@ class _ChannelStream:
                     encrypt_stream=True,
                     stream_quality=self._quality.get(self._qkey, "MAIN"),
                 )
-                start_job = self._hass.async_add_executor_job(c.start)
-                try:
-                    await asyncio.shield(start_job)
-                except asyncio.CancelledError:
-                    # The blocking socket job continues after cancellation;
-                    # close its result when it finishes, rather than leaking it.
-                    def close_cancelled(
-                        future: asyncio.Future, client: Cpd7LanClient = c
-                    ) -> None:
-                        with contextlib.suppress(Exception):
-                            future.result()
-                        self._hass.async_add_executor_job(client.close)
-
-                    start_job.add_done_callback(close_cancelled)
-                    raise
+                await self._start_client(c)
                 return c
             except ControlKeyError as err:
                 self._key = None  # drop the stale key so the retry refetches
@@ -610,7 +658,7 @@ class _NativeStreamView(HomeAssistantView):
 
 
 class HikLocalCamera(Camera):
-    """A door-station channel served over the local CPD7 stream."""
+    """A door-station channel served over the LAN or the cloud relay."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -624,13 +672,14 @@ class HikLocalCamera(Camera):
         quality: dict[str, str],
         status,
         native: frozenset[str] = frozenset(),
+        relay: bool = False,
     ) -> None:
         super().__init__()
         self.hass = hass
         self._cam = cam
         self._qkey = f"{cam.serial}_ch{cam.channel}"
         self._source = _ChannelStream(
-            hass, client, cam, sem, quality, self._qkey, status, self._codec_seen
+            hass, client, cam, sem, quality, self._qkey, status, self._codec_seen, relay
         )
         self._last: bytes | None = None
         self._native = native

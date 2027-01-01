@@ -20,8 +20,10 @@ from .const import (
     CONF_ACCOUNT,
     CONF_BASE_URL,
     CONF_CALL_POLL_INTERVAL,
+    CONF_CLOUD_RELAY,
     CONF_PASSWORD,
     DEFAULT_BASE_URL,
+    DEFAULT_CLOUD_RELAY,
     DOMAIN,
     STATUS_POLL_INTERVAL,
     call_signal,
@@ -56,12 +58,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data.get(CONF_BASE_URL, DEFAULT_BASE_URL),
     )
 
+    cloud_relay = entry.options.get(CONF_CLOUD_RELAY, DEFAULT_CLOUD_RELAY)
+
     def _login_and_enumerate():
         client.login()
         devices = client.get_devices()
         cams = []
         for dev in devices:
-            if not dev.local_ip:
+            if not dev.local_ip and not cloud_relay:
                 continue
             cams.extend(client.get_cameras(dev))
         return devices, cams
@@ -113,7 +117,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         coordinator.update_interval = _call_poll_interval(entry)
-        if native_stream_mode(entry.options) != native_stream:
+        if (
+            native_stream_mode(entry.options) != native_stream
+            or entry.options.get(CONF_CLOUD_RELAY, DEFAULT_CLOUD_RELAY) != cloud_relay
+        ):
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
     entry.async_on_unload(entry.add_update_listener(_options_updated))

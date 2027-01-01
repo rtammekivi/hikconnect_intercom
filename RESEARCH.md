@@ -53,9 +53,8 @@ learn the exact `alert_type_code` for this model and tighten `CALL_ALERT_CODES`.
 - **Hik-Connect web portal** (`ieu.hik-connect.com`): the free/Personal tier is a
   micro-frontend with only `HCBLogin`+`HCBPortal` provisioned. Live view is a
   separate `HCBVideo` child app that is **not deployed** to Personal accounts.
-- **Cloud VTM relay** (`/v3/streaming/vtm/{serial}/{channel}`): returns a relay
-  server + EC public key, but the transport is EZVIZ's proprietary encrypted P2P
-  (the relay `vtmcdsfra.ezvizlife.com:8554` silently drops a plain RTSP OPTIONS).
+- **RTSP to the cloud relay**: `vtmcdsfra.ezvizlife.com:8554` silently drops a
+  plain RTSP OPTIONS. It speaks VTM instead, see 2f.
 
 ### 2b. Frida extraction (WORKS — proven with real 720p footage)
 
@@ -208,6 +207,25 @@ End-to-end proven from a LAN box: `HikConnectClient.login()` → `get_devices()`
 `HikStreamDecoder` → **328 KB H.264, ffprobe = Baseline 1280×720 25fps, decodes to
 a live door frame.** No phone, no frida, no hard-coded key. Built in
 `rtammekivi/hikconnect_intercom`: `hikconnect_api.py`, `lib/hik_decoder.py`.
+
+### 2f. Cloud relay (VTM/VTDU) — SOLVED
+
+What the app uses when it can't reach the station. Verified on both channels,
+main and sub stream; the app (7.0.220) was captured using the same framing with
+its LAN path blocked, also unencrypted.
+
+1. `GET /v3/streaming/vtm/{serial}/{channel}` → `streamServerConfig`
+   (`externalIp`, `port` 8554).
+2. `POST /api/user/token/get` (form `count=1`) → `tokenArray`, valid for 7 days.
+3. TCP to the VTM: 8-byte header `24 <channel> <len:2> <seq:2> <code:2>` + protobuf.
+   `StreamInfoReq` (0x13b) carries `ysproto://host:port/live?dev=&chn=&stream=&ssn=<token>…`
+   (`stream` 1 = main, 2 = sub).
+4. The `0x13c` reply redirects (non-zero result + URL in field 7 + key in field 5)
+   to a VTDU; the same request with that key (field 2) starts the stream there.
+5. Channel 1 packets each hold one RTP packet, identical to the nested RTP inside
+   the LAN framing. Keepalive `0x132`/`0x133` with the session every 5 s.
+
+First frame takes about 3 s.
 
 ---
 

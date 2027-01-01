@@ -16,15 +16,16 @@ access**:
 
 - **Video is local.** The live stream is pulled **directly from the station over
   your LAN** (CPD7 protocol, ports 9010/9020), decrypted/de-framed in pure Python
-  and served to HA as MJPEG — no cloud relay for the video.
+  and served to HA. Only if that fails does it fall back to the
+  [cloud relay](#cloud-relay-fallback) the app uses away from home.
 - **Everything else is cloud**, using the same calls the app makes with your
   account session: device discovery + LAN IP, the per-device stream key (CAS),
   door unlock, answer/hang-up/cancel, call status, volumes, Do-Not-Disturb, time,
   and telemetry — via the Hik-Connect cloud and its ISAPI passthrough.
 
 > ⚠️ **Hybrid, not local-only.** Only the *video* is local (pulled from the station
-> over your LAN — the hard part, and the differentiator from cloud-relay
-> integrations); device discovery and all controls go through the Hik-Connect cloud.
+> over your LAN whenever it can be); device discovery and all controls go through
+> the Hik-Connect cloud.
 
 This started as a fork of
 [Bobsilvio/ezviz_hp7](https://github.com/Bobsilvio/ezviz_hp7) (the EZVIZ HP7
@@ -60,7 +61,7 @@ cover DST + Do-Not-Disturb.
 3. **Settings → Devices & Services → Add Integration → Hik-Connect Intercom**,
    enter your Hik-Connect account + password.
 
-A camera entity is created for each LAN-reachable device. Live view uses MJPEG
+A camera entity is created for each real camera channel. Live view uses MJPEG
 (codec-agnostic, low-latency, no go2rtc required); snapshots work too.
 
 The integration's **Configure** button sets the call-status poll interval
@@ -74,6 +75,19 @@ transcoding MJPEG. H.265 channels stay on MJPEG by default, since most browsers
 and HomeKit can't play HEVC. Snapshots always come from the MJPEG encoder.
 **Configure → Live video stream** switches between MJPEG only, native H.264
 (default), and native H.264 and H.265.
+
+## Cloud relay fallback
+
+When the station has no known LAN address, can't be reached, or refuses the LAN
+stream, video comes through the Hik-Connect relay servers instead, as it does in
+the app away from home. The LAN is tried again after 5 minutes, or as soon as the
+station's address changes.
+
+Relayed video leaves your network, and the relay connection itself is not
+encrypted (the app's isn't either); only a device with its own video encryption
+turned on sends encrypted pictures. Turn off **Configure → Use the cloud relay
+when the LAN stream fails** to keep video on the LAN only. Devices without a LAN
+address then get no camera.
 
 ## Recorder video
 
@@ -98,7 +112,7 @@ can still prevent a third channel from opening.
 
 ## Entities
 
-- **Camera** — one per real door-station channel (native local CPD7 video).
+- **Camera** — one per real door-station channel (local CPD7 video, cloud relay fallback).
 - **Lock** — one per unlock-capable channel; opens the door latch (momentary,
   auto-relocks after a few seconds). Uses the cloud remote-unlock endpoint.
 - **Buttons** — *Answer call* and *Hang up call* (cloud call ops; hang up
@@ -147,13 +161,15 @@ can still prevent a third channel from opening.
 - **Stream quality select** — HD (main) / SD (sub) per camera.
 
 All controls, config, and status go through the Hik-Connect **cloud** — the same
-operations the app performs. Only the **video** is pulled locally over the LAN.
+operations the app performs. Only the **video** is pulled locally over the LAN,
+with the cloud relay as fallback.
 
 ## Status / limits
 
 - Verified on `DS-KH6320-WTE1` (H.264 Baseline 720p25, 2 door-station channels).
-- Video requires HA on the **same LAN** as the station (routed subnets fine as
-  long as ports 9010/9020 are reachable). Controls/status use the cloud.
+- Local video requires HA on the **same LAN** as the station (routed subnets fine
+  as long as ports 9010/9020 are reachable); otherwise the cloud relay is used.
+  Controls/status use the cloud.
 - The device allows a limited number of concurrent local streams; close the
   phone app's live view if a stream won't start.
 
@@ -170,7 +186,8 @@ Built on the shoulders of others — thank you:
   reverse-engineering of the CPD7 LAN streaming protocol.
 - **[RenierM26/pyEzvizApi](https://github.com/RenierM26/pyEzvizApi)** — the EZVIZ
   CAS client (vendored as `lib/cas.py`), the channel-99 long-link push client
-  (vendored as `lib/longlink/`) and the EZVIZ MQTT push protocol used for
+  (vendored as `lib/longlink/`), the VTM/VTDU cloud relay protocol
+  (`lib/vtm_client.py` is based on it) and the EZVIZ MQTT push protocol used for
   realtime call events.
 - **[tomasbedrich/home-assistant-hikconnect](https://github.com/tomasbedrich/home-assistant-hikconnect)**
   and its `hikconnect` library — the original Hik-Connect HA integration; the

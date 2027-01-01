@@ -46,6 +46,10 @@ NATIVE_STREAM_CODECS = {
 }
 
 
+CONF_CLOUD_RELAY = "cloud_relay"
+DEFAULT_CLOUD_RELAY = True
+
+
 def native_stream_mode(options) -> str:
     mode = options.get(CONF_NATIVE_STREAM, NATIVE_STREAM_H264)
     if isinstance(mode, bool):

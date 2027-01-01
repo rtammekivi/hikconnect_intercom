@@ -26,8 +26,10 @@ import requests
 
 try:
     from .lib.cas import EzvizCAS
+    from .lib.vtm_client import build_relay_url
 except ImportError:  # standalone / CLI use
     from lib.cas import EzvizCAS
+    from lib.vtm_client import build_relay_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,7 +77,7 @@ class HikCamera:
     serial: str
     channel: int
     name: str
-    local_ip: str
+    local_ip: str | None
 
 
 class HikConnectError(Exception):
@@ -211,9 +213,10 @@ class HikConnectClient:
     def get_cameras(self, device: HikDevice) -> list[HikCamera]:
         """Return the real (configured) channels for a device.
 
-        The cloud reports many phantom channels (name defaults to the serial,
-        signalStatus 0); a real door-station channel is either named or has
-        signal.  Falls back to channel 1 if the list can't be read.
+        The cloud reports many phantom channels (name defaults to the serial
+        or "camera N@serial", signalStatus 0); a real door-station channel is
+        either named or has signal.  Falls back to channel 1 for LAN devices if
+        the list can't be read.
         """
         cams: list[HikCamera] = []
         try:
@@ -226,11 +229,12 @@ class HikConnectClient:
                     continue
                 name = c.get("cameraName") or device.serial
                 sig = (c.get("deviceChannelInfo") or {}).get("signalStatus", 0)
-                if name != device.serial or sig == 1:
+                placeholder = name == device.serial or name.endswith(f"@{device.serial}")
+                if sig == 1 or not placeholder:
                     cams.append(HikCamera(device.serial, int(ch), name, device.local_ip))
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("cameras/info failed for %s: %s", device.serial, err)
-        if not cams:
+        if not cams and device.local_ip:
             cams.append(HikCamera(device.serial, 1, device.name, device.local_ip))
         cams.sort(key=lambda c: c.channel)
         return cams
@@ -271,6 +275,25 @@ class HikConnectClient:
                         f"CAS key fetch failed for {serial}: {err}"
                     ) from relogin_err
         raise AssertionError("unreachable")
+
+    # -- cloud relay ------------------------------------------------------
+    def _relay_token(self) -> str:
+        reply = self._post("/api/user/token/get", {"count": "1"})
+        tokens = reply.get("tokenArray")
+        if not tokens:
+            raise HikConnectError(f"relay token refused (code {reply.get('resultCode')})")
+        return tokens[0]
+
+    def get_relay_url(self, serial: str, channel: int, sub: bool = False) -> str:
+        """The relay address for one channel; it embeds a token, don't log it."""
+        reply = self._get(f"/v3/streaming/vtm/{serial}/{channel}")
+        server = reply.get("streamServerConfig") or {}
+        host = server.get("externalIp") or server.get("domain")
+        port = server.get("port")
+        if not host or not port:
+            code = (reply.get("meta") or {}).get("code")
+            raise HikConnectError(f"no relay server for {serial} ch{channel} (meta {code})")
+        return build_relay_url(host, int(port), serial, channel, self._relay_token(), sub=sub)
 
     # -- call / door controls (cloud) -------------------------------------
     def unlock(self, serial: str, channel: int, lock_index: int = 0) -> dict:
